@@ -37,8 +37,8 @@ func (sf *SinkFile) Put(ctx context.Context, batch *certificate.Batch) error {
 		// set base path
 		basePath := fmt.Sprintf("%s/year=%d/month=%02d/day=%02d",
 			sf.localDir, now.Year(), int(now.Month()), now.Day())
-		if _, err := os.Stat(basePath); os.IsNotExist(err) {
-			os.MkdirAll(basePath, 0777)
+		if err := os.MkdirAll(basePath, 0777); err != nil {
+			return fmt.Errorf("could not create local directory %s: %w", basePath, err)
 		}
 		// set file path
 		filePath := fmt.Sprintf("%s/%s.json", basePath, uuid.NewString())

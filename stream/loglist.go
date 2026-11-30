@@ -1,8 +1,11 @@
 package stream
 
 import (
+	"fmt"
 	"io"
 	"net/http"
+	"sync"
+	"time"
 
 	"github.com/google/certificate-transparency-go/loglist3"
 	"github.com/thediveo/enumflag/v2"
@@ -22,7 +25,8 @@ const (
 
 var (
 	// cache response from the "all log list" URL
-	logList *loglist3.LogList
+	logList   *loglist3.LogList
+	logListMu sync.Mutex
 
 	LogStatusIds = map[LogStatus][]string{
 		Usable:    {"usable"},
@@ -54,13 +58,19 @@ var (
 )
 
 func GetLogList() (*loglist3.LogList, error) {
+	logListMu.Lock()
+	defer logListMu.Unlock()
 	if logList != nil {
 		return logList, nil
 	}
-	httpClient := &http.Client{}
+	httpClient := &http.Client{Timeout: 30 * time.Second}
 	resp, err := httpClient.Get(loglist3.AllLogListURL)
 	if err != nil {
 		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("fetch log list: %s", resp.Status)
 	}
 	json, err := io.ReadAll(resp.Body)
 	if err != nil {

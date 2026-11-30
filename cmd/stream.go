@@ -3,10 +3,12 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"sync"
 	"syscall"
+	"time"
 
 	"certificate.stream/service/certificate/v1"
 	"certificate.stream/service/sink"
@@ -101,16 +103,21 @@ func Stream(
 	debug bool,
 ) {
 	// Handle termination
-	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
-	// Create a cancellation context
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	// Set up the log sink
 	logSink, err := sink.GetSink(ctx, sinkSrc)
 	if err != nil {
 		log.Fatal().Msg(fmt.Sprintf("sink error: %v", err))
 	} else {
 		log.Info().Msg(fmt.Sprintf("Using %s as sink", logSink.String()))
+	}
+	if closer, ok := logSink.(io.Closer); ok {
+		defer func() {
+			if err := closer.Close(); err != nil {
+				log.Error().Err(err).Msg("could not close sink")
+			}
+		}()
 	}
 	// Initialize the operators
 	logOperators, err := stream.GetOperatorsFromArg(logOps)
@@ -120,8 +127,6 @@ func Stream(
 	// Create a channel for communication between log operators and the sink
 	// TODO: should this channel size be configurable or algorithmic based on ops,streams,workers etc?
 	fromLogsToSink := make(chan *certificate.Batch, nSinkWorkers*2)
-	// Control the concurrenct number of put operations to the sink
-	sinkSemaphore := make(chan struct{}, nSinkWorkers)
 	// Start streaming logs from each operator
 	var wg sync.WaitGroup
 	go func() {
@@ -139,28 +144,25 @@ func Stream(
 		// Wait for operators to finish
 		wg.Wait()
 	}()
-	// Run forever
-	for {
-		select {
-		case <-sigs:
-			cancel()
-			log.Info().Msg("Received termination signal")
-			log.Info().Msg("Putting remaining logs to sink before exiting")
-			for batch := range fromLogsToSink {
-				_ = logSink.Put(context.Background(), batch)
+	writeBatches(logSink, fromLogsToSink, nSinkWorkers)
+}
+
+func writeBatches(logSink sink.Sink, batches <-chan *certificate.Batch, workers int) {
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for batch := range batches {
+				putCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				err := logSink.Put(putCtx, batch)
+				cancel()
+				if err != nil {
+					log.Error().Err(err).Msgf("could not put %s:%s batch [%d:%d] to sink",
+						batch.OperatorName, batch.LogSourceName, batch.Start, batch.End)
+				}
 			}
-			os.Exit(1)
-		case batch := <-fromLogsToSink:
-			if batch != nil {
-				go func() {
-					defer func() { <-sinkSemaphore }()
-					sinkSemaphore <- struct{}{}
-					err := logSink.Put(context.Background(), batch)
-					if err != nil {
-						log.Debug().Msg(fmt.Sprintf("could not put to sink: %v", err))
-					}
-				}()
-			}
-		}
+		}()
 	}
+	wg.Wait()
 }

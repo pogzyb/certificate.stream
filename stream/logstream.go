@@ -41,6 +41,13 @@ func (ls *LogStream) String() string {
 }
 
 func InitLogStream(operatorURI, operatorName string, batchSize, nWorkers, skipToIndex int, verbose bool) (*LogStream, error) {
+	return initLogStream(operatorURI, operatorName, batchSize, nWorkers, skipToIndex, verbose, nil)
+}
+
+func initLogStream(operatorURI, operatorName string, batchSize, nWorkers, skipToIndex int, verbose bool, publicKey []byte) (*LogStream, error) {
+	if batchSize < 1 || nWorkers < 1 || skipToIndex < -1 {
+		return nil, fmt.Errorf("invalid stream configuration: batch size=%d workers=%d start=%d", batchSize, nWorkers, skipToIndex)
+	}
 	logClient, err := client.New(
 		operatorURI,
 		&http.Client{
@@ -55,7 +62,7 @@ func InitLogStream(operatorURI, operatorName string, batchSize, nWorkers, skipTo
 				ExpectContinueTimeout: 1 * time.Second,
 			},
 		},
-		jsonclient.Options{UserAgent: userAgent},
+		jsonclient.Options{UserAgent: userAgent, PublicKeyDER: publicKey},
 	)
 	if err != nil {
 		log.Error().Msg(fmt.Sprintf("could not get CT client: %v", err))
@@ -75,6 +82,8 @@ func InitLogStream(operatorURI, operatorName string, batchSize, nWorkers, skipTo
 
 func (ls *LogStream) Stream(ctx context.Context, toAgg chan<- *certificate.Batch) {
 	defer close(toAgg)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	// Steps 1 and 2
 	err := ls.updateSTH(ctx)
 	if err != nil {
@@ -88,13 +97,19 @@ func (ls *LogStream) Stream(ctx context.Context, toAgg chan<- *certificate.Batch
 	var wg sync.WaitGroup
 	for n := 0; n < ls.NWorkers; n++ {
 		wg.Add(1)
-		go func(workerN int) {
+		go func() {
 			defer wg.Done()
-			ls.fetchCertificates(ctx, toAgg, batches)
-		}(n)
+			if err := ls.fetchCertificates(ctx, toAgg, batches); err != nil {
+				log.Error().Err(err).Msgf("%s certificate worker stopped", ls.String())
+				cancel()
+			}
+		}()
 	}
 	// Wait for workers to finish
 	wg.Wait()
+	cancel()
+	for range batches {
+	}
 	log.Debug().Msg(fmt.Sprintf("%s workers have stopped", ls.String()))
 }
 
@@ -123,7 +138,10 @@ func (ls *LogStream) updateSTH(ctx context.Context) error {
 			))
 			return err
 		}
-		if int64(head.TreeSize) <= ls.IndexEnd {
+		if head.TreeSize > math.MaxInt64 {
+			return backoff.Permanent(fmt.Errorf("tree size exceeds supported index range: %d", head.TreeSize))
+		}
+		if ls.STH != nil && int64(head.TreeSize) <= ls.IndexEnd {
 			err = fmt.Errorf("STH has not changed")
 			attempts += 1
 			log.Debug().Msg(fmt.Sprintf("%s [attempts=%d]: %v",
@@ -133,35 +151,26 @@ func (ls *LogStream) updateSTH(ctx context.Context) error {
 			))
 			return err
 		}
-		ls.STH = head
 		return nil
 	}
 	// Use the function above to fetch STH.
 	// Exponential backoff is used to retry the function in case
 	// the STH hasn't been updated by the log source operator
-	bo := randomBackoff(ctx)
+	bo := randomBackoff(ctx, 0)
 	if err := backoff.Retry(fn, bo); err != nil {
 		return err
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	// 2.  Verify the STH signature.
-	if err := ls.LogClient.VerifySTHSignature(*head); err != nil {
-		log.Debug().Msg(fmt.Sprintf("could not verify STH: %v", err))
-		return err
-	}
+	// GetSTH verifies the signature when the client has a public key.
 	// update start and end indices
-	if ls.IndexStart == -1 {
-		// start from head
-		ls.IndexStart = int64(head.TreeSize)
-	} else if ls.IndexStart != 0 && ls.IndexStart > 0 {
-		// start from custom index
+	if ls.STH != nil {
 		ls.IndexStart = ls.IndexEnd
-	} else {
-		// handle bad values
-		ls.IndexStart = 0
+	} else if ls.IndexStart == -1 {
+		ls.IndexStart = int64(head.TreeSize)
 	}
+	ls.STH = head
 	ls.IndexEnd = int64(head.TreeSize)
 	log.Debug().Msg(
 		fmt.Sprintf("%s STH updated: start=%d end=%d",
@@ -172,10 +181,10 @@ func (ls *LogStream) updateSTH(ctx context.Context) error {
 	return nil
 }
 
-func randomBackoff(ctx context.Context) backoff.BackOffContext {
+func randomBackoff(ctx context.Context, maxElapsed time.Duration) backoff.BackOffContext {
 	b := backoff.NewExponentialBackOff()
-	b.MaxInterval = time.Minute * 10     // wait a maximum of 10 minutes in 1 interval
-	b.MaxElapsedTime = time.Hour * 5     // wait a maximum of 5 hours total
+	b.MaxInterval = time.Minute * 10 // wait a maximum of 10 minutes in 1 interval
+	b.MaxElapsedTime = maxElapsed
 	b.InitialInterval = time.Second * 60 // wait 60 seconds the first retry
 	b.Multiplier = 1.5
 	b.RandomizationFactor = 0.75
@@ -209,9 +218,13 @@ func (ls *LogStream) fetchBatches(ctx context.Context) <-chan BatchIndex {
 				log.Debug().Msg(
 					fmt.Sprintf("%s STH updated: start=%d end=%d", ls.String(), start, end))
 				end = ls.IndexEnd
+				continue
 			}
 			// Generate a batch and put it on the channel
-			batchEnd := start + int64(math.Min(float64(end-start), float64((ls.BatchSize))))
+			batchEnd := end
+			if end-start > int64(ls.BatchSize) {
+				batchEnd = start + int64(ls.BatchSize)
+			}
 			batch := BatchIndex{Start: start, End: batchEnd - 1}
 			select {
 			case batches <- batch:
@@ -231,7 +244,7 @@ func (ls *LogStream) fetchBatches(ctx context.Context) <-chan BatchIndex {
 	return batches
 }
 
-func (ls *LogStream) fetchCertificates(ctx context.Context, toAgg chan<- *certificate.Batch, batches <-chan BatchIndex) {
+func (ls *LogStream) fetchCertificates(ctx context.Context, toAgg chan<- *certificate.Batch, batches <-chan BatchIndex) error {
 	// Receive incoming batch indices
 	for batch := range batches {
 		for batch.Start <= batch.End {
@@ -251,19 +264,23 @@ func (ls *LogStream) fetchCertificates(ctx context.Context, toAgg chan<- *certif
 						fmt.Sprintf("%s could not GetRawEntries: %v", ls.String(), err))
 					return err
 				}
+				if len(entriesResp.Entries) == 0 || int64(len(entriesResp.Entries)) > batch.End-batch.Start+1 {
+					return fmt.Errorf("invalid entry count %d for range [%d:%d]", len(entriesResp.Entries), batch.Start, batch.End)
+				}
 				return nil
 			}
 			// Try to fetch log entries; retry if there is an error.
-			bo := randomBackoff(ctx)
+			bo := randomBackoff(ctx, 5*time.Hour)
 			err := backoff.Retry(fn, bo)
 			if err != nil {
-				log.Debug().Msg(
-					fmt.Sprintf("%s backoff for GetRawEntries failed: %v", ls.String(), err))
-				return
+				if ctx.Err() != nil {
+					return nil
+				}
+				return fmt.Errorf("GetRawEntries [%d:%d]: %w", batch.Start, batch.End, err)
 			}
 			if ctx.Err() != nil {
 				// Context was cancelled, so stop.
-				return
+				return nil
 			}
 			// Parse log entries
 			certs := make([]certificate.Log, 0, len(entriesResp.Entries))
@@ -284,13 +301,18 @@ func (ls *LogStream) fetchCertificates(ctx context.Context, toAgg chan<- *certif
 				OperatorName:  ls.OperatorName,
 				LogSourceName: ls.LogSourceName,
 				Start:         batch.Start,
-				End:           batch.End,
+				End:           batch.Start + int64(len(entriesResp.Entries)) - 1,
 				Logs:          certs,
 			}
-			toAgg <- logBatch
+			select {
+			case toAgg <- logBatch:
+			case <-ctx.Done():
+				return nil
+			}
 			batch.Start += int64(len(entriesResp.Entries))
 		}
 	}
+	return nil
 }
 
 func (ls *LogStream) newCertPayloadFromLogEntry(entry *ct.LogEntry) *certificate.Log {

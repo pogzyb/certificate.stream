@@ -40,6 +40,18 @@ Container/Service B:
 
 Find the current list of <b>usable</b> logs: https://certificate.transparency.dev/logs/
 
+### Concurrency and shutdown
+
+`--workersPerStream` controls concurrent fetches per log, and `--workersForSink`
+controls concurrent sink writes. Bounded queues apply backpressure when a sink is
+slow. Batches can arrive out of order. On SIGINT or SIGTERM, fetching stops and
+already queued batches are drained before exit; in-flight fetches may be discarded.
+Each sink write has a 30-second timeout, and failures are logged rather than retried
+by the pipeline. There is no persistent checkpoint or delivery guarantee.
+Signed tree heads from configured log-list entries are checked against their log
+public keys. Standalone callers of `InitLogStream` do not supply a key and thus
+do not verify signatures.
+
 ### JSON Log Schema
 
 Each certificate pulled from the CT Logs is converted into the following schema and sent in batches to the configured Sink:
@@ -132,10 +144,11 @@ Each certificate pulled from the CT Logs is converted into the following schema 
 
 ### Sink Options
 
-There are currently 3 sink options available:
+There are currently 4 sink options available:
 - AWS Firehose
 - Apache Kafka
 - File
+- AWS S3
 
 Sink configurations are handled via environment variables. Reference the docker-compose files examples in `local/` for environment variables required for each sink. 
 
