@@ -15,8 +15,13 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
+type firehoseClient interface {
+	DescribeDeliveryStream(context.Context, *firehose.DescribeDeliveryStreamInput, ...func(*firehose.Options)) (*firehose.DescribeDeliveryStreamOutput, error)
+	PutRecordBatch(context.Context, *firehose.PutRecordBatchInput, ...func(*firehose.Options)) (*firehose.PutRecordBatchOutput, error)
+}
+
 type SinkFirehose struct {
-	clientFirehose     *firehose.Client
+	clientFirehose     firehoseClient
 	deliveryStreamName string
 }
 
@@ -54,8 +59,7 @@ func (sf *SinkFirehose) Put(ctx context.Context, batch *certificate.Batch) error
 	for _, logEntry := range batch.Logs {
 		data, err := json.Marshal(logEntry)
 		if err != nil {
-			log.Error().Msg(fmt.Sprintf("could not marshal log entry: %v", err))
-			continue
+			return fmt.Errorf("could not marshal log entry: %w", err)
 		}
 		// https://stackoverflow.com/questions/48226472/kinesis-firehose-putting-json-objects-in-s3-without-seperator-comma
 		// AWS firehose just smashes all records together into a base64 encoded blob, so
@@ -63,16 +67,23 @@ func (sf *SinkFirehose) Put(ctx context.Context, batch *certificate.Batch) error
 		data = append(data, []byte(",")[:]...)
 		fhRecords = append(fhRecords, types.Record{Data: data})
 	}
+	if len(fhRecords) == 0 {
+		return nil
+	}
 	// Put batch of records to firehose
 	batchInput := &firehose.PutRecordBatchInput{
 		DeliveryStreamName: &sf.deliveryStreamName,
 		Records:            fhRecords,
 	}
-	_, err := sf.clientFirehose.PutRecordBatch(ctx, batchInput)
-	if err == nil {
-		log.Debug().Msg(
-			fmt.Sprintf("%s:%s batch=[%d:%d] put to %s",
-				batch.OperatorName, batch.LogSourceName, batch.Start, batch.End, sf.String()))
+	result, err := sf.clientFirehose.PutRecordBatch(ctx, batchInput)
+	if err != nil {
+		return err
 	}
-	return err
+	if result.FailedPutCount != nil && *result.FailedPutCount > 0 {
+		return fmt.Errorf("firehose failed to write %d of %d records", *result.FailedPutCount, len(fhRecords))
+	}
+	log.Debug().Msg(
+		fmt.Sprintf("%s:%s batch=[%d:%d] put to %s",
+			batch.OperatorName, batch.LogSourceName, batch.Start, batch.End, sf.String()))
+	return nil
 }

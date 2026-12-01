@@ -55,13 +55,12 @@ func (sk *SinkKafka) Put(ctx context.Context, batch *certificate.Batch) error {
 	for _, logEntry := range batch.Logs {
 		data, err := json.Marshal(logEntry)
 		if err != nil {
-			log.Error().Msg(fmt.Sprintf("could not marshal log entry: %v", err))
-			continue
+			return fmt.Errorf("could not marshal log entry: %w", err)
 		}
 		kfRecords = append(kfRecords, kafka.Message{Value: data})
 	}
 	// Put batch of records to kafka
-	err := sk.clientKafka.WriteMessages(context.Background(), kfRecords...)
+	err := sk.clientKafka.WriteMessages(ctx, kfRecords...)
 	if err == nil {
 		log.Debug().Msg(
 			fmt.Sprintf("%s:%s batch=[%d:%d] put to %s",
@@ -69,5 +68,10 @@ func (sk *SinkKafka) Put(ctx context.Context, batch *certificate.Batch) error {
 				sk.String()),
 		)
 	}
+
 	return err
+}
+
+func (sk *SinkKafka) Close() error {
+	return sk.clientKafka.Close()
 }

@@ -111,15 +111,15 @@ func getOperatorFromLogList(op Operator) (*loglist3.Operator, error) {
 
 func GetOperatorsFromArg(ops []Operator) ([]*LogOperator, error) {
 	var operators []*LogOperator
+	if len(ops) == 0 {
+		return nil, fmt.Errorf("no operators specified")
+	}
 	if ops[0] == ALL {
-		for op := range OperatorIds {
-			if op == ALL {
-				continue
-			}
-			llOp, err := getOperatorFromLogList(op)
-			if err != nil {
-				return nil, err
-			}
+		ll, err := GetLogList()
+		if err != nil {
+			return nil, err
+		}
+		for _, llOp := range ll.Operators {
 			operator := &LogOperator{
 				Name:       llOp.Name,
 				Operator:   llOp,
@@ -169,7 +169,11 @@ func (lo *LogOperator) InitStreams(statuses []LogStatus, bSize, nWorkers, skipTo
 	for _, ll := range lo.Operator.Logs {
 		status := ll.State.LogStatus()
 		if slices.Contains(useStatuses, status) {
-			ls, err := InitLogStream(ll.URL, lo.Name, bSize, nWorkers, skipTo, verbose)
+			if len(ll.Key) == 0 {
+				log.Error().Msgf("error log-source=%s: missing log public key", ll.URL)
+				continue
+			}
+			ls, err := initLogStream(ll.URL, lo.Name, bSize, nWorkers, skipTo, verbose, ll.Key)
 			if err != nil {
 				log.Error().Msg(fmt.Sprintf("error log-source=%s: %v", ll.URL, err))
 				continue
@@ -182,7 +186,7 @@ func (lo *LogOperator) InitStreams(statuses []LogStatus, bSize, nWorkers, skipTo
 
 // Streams certificate logs from this log operator. This function is run in
 // a goroutine and its execution can be stopped or cancelled via the context parameter.
-// This function will close the `toSink` channel when its execution is finished.
+// The caller owns and closes the shared `toSink` channel.
 func (lo *LogOperator) RunStreams(ctx context.Context, toSink chan *certificate.Batch) {
 	// Check to make sure there are streams.
 	if len(lo.LogStreams) == 0 {
@@ -192,32 +196,23 @@ func (lo *LogOperator) RunStreams(ctx context.Context, toSink chan *certificate.
 	// Each LogStream for this LogOperator gets its own channel on which
 	// it sends batches of certificates and closes if the context is cancelled.
 	// These channels are aggregated and sent to the `outgoing` channel.
-	streams := make([]chan *certificate.Batch, len(lo.LogStreams))
-	// Start each LogStream
 	var wg sync.WaitGroup
 	for _, ls := range lo.LogStreams {
 		wg.Add(1)
-		stream := make(chan *certificate.Batch, 25)
-		streams = append(streams, stream)
-		// Each stream receives the channel on which to send back the
-		// certificates it finds as well as a context which is used
-		// to control the lifetime of the goroutine.
-		go func(logSt *LogStream, crtSt chan *certificate.Batch) {
+		go func(logSt *LogStream) {
 			defer wg.Done()
-			logSt.Stream(ctx, crtSt)
-		}(ls, stream)
+			stream := make(chan *certificate.Batch, 25)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				for batch := range stream {
+					toSink <- batch
+				}
+			}()
+			logSt.Stream(ctx, stream)
+			<-done
+		}(ls)
 	}
-	log.Info().Msg(fmt.Sprintf("Operator=[%s] %d streams", lo.Name, len(streams)))
-	// Receive from each stream's channel in a goroutine, sending batches
-	// to the outbound sink's channel. Borrowed this pattern from:
-	// https://stackoverflow.com/questions/19992334/how-to-listen-to-n-channels-dynamic-select-statement
-	for _, stream := range streams {
-		go func(ch chan *certificate.Batch) {
-			for batch := range ch {
-				toSink <- batch
-			}
-		}(stream)
-	}
-	// Wait forever
+	log.Info().Msg(fmt.Sprintf("Operator=[%s] %d streams", lo.Name, len(lo.LogStreams)))
 	wg.Wait()
 }
