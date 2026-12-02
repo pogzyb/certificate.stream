@@ -1,6 +1,6 @@
 # certificate.stream
-[![CI](https://github.com/pogzyb/certificate.stream/actions/workflows/ci.yml/badge.svg)](https://github.com/pogzyb/certificate.stream/actions/workflows/ci.yml)
-[![Container release](https://github.com/pogzyb/certificate.stream/actions/workflows/docker-image.yml/badge.svg)](https://github.com/pogzyb/certificate.stream/actions/workflows/docker-image.yml)
+[![CI](https://github.com/pogzyb/certificate-transparency/actions/workflows/ci.yml/badge.svg)](https://github.com/pogzyb/certificate-transparency/actions/workflows/ci.yml)
+[![Container release](https://github.com/pogzyb/certificate-transparency/actions/workflows/docker-image.yml/badge.svg)](https://github.com/pogzyb/certificate-transparency/actions/workflows/docker-image.yml)
 ![tag](https://ghcr-badge.egpl.dev/pogzyb/certificate.stream/latest_tag?trim=major&label=latest)
 
 
@@ -29,8 +29,8 @@ By monitoring the certificate-transparency logs, cybersecurity teams can rapidly
 Install Go 1.22 or later, then clone the repository and stream to a local directory:
 
 ```sh
-git clone https://github.com/pogzyb/certificate.stream.git
-cd certificate.stream
+git clone https://github.com/pogzyb/certificate-transparency.git
+cd certificate-transparency
 mkdir -p data
 SINK_FILE_DIRECTORY="$PWD/data" go run . stream -s file -o google
 ```
