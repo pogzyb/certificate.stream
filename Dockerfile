@@ -1,11 +1,11 @@
 FROM golang:alpine3.19 as build
 
 WORKDIR /build
+COPY go.mod go.sum ./
+RUN go mod download
 COPY . .
 
-RUN apk update && apk add git \
-    && go mod tidy \
-    && go build -o ctlog .
+RUN go build -mod=readonly -o ctlog .
 
 FROM alpine:3.19
 
