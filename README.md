@@ -1,7 +1,7 @@
 # certificate.stream
 [![CI](https://github.com/pogzyb/certificate-transparency/actions/workflows/ci.yml/badge.svg)](https://github.com/pogzyb/certificate-transparency/actions/workflows/ci.yml)
 [![Container release](https://github.com/pogzyb/certificate-transparency/actions/workflows/docker-image.yml/badge.svg)](https://github.com/pogzyb/certificate-transparency/actions/workflows/docker-image.yml)
-![tag](https://ghcr-badge.egpl.dev/pogzyb/certificate.stream/latest_tag?trim=major&label=latest)
+![tag](https://ghcr-badge.egpl.dev/pogzyb/certificate-transparency/latest_tag?trim=major&label=latest)
 
 
 <b>TLS certificate transparency monitoring for everybody.</b>
@@ -48,15 +48,15 @@ current log list.
 The published container uses `ctlog` as its entrypoint. For example:
 
 ```sh
-docker run --rm ghcr.io/pogzyb/certificate.stream:latest loglist
+docker run --rm ghcr.io/pogzyb/certificate-transparency:latest loglist
 ```
 
-Published images are built on GitHub releases and can lag behind the default
-branch. See [local/LOCAL.md](local/LOCAL.md) for Kafka and LocalStack examples.
-The S3 example expects a locally built image named `cs:latest`:
+The renamed image will be published on the next GitHub release. Published
+images can lag behind the default branch. See [local/LOCAL.md](local/LOCAL.md)
+for Kafka and LocalStack examples. The S3 example uses a locally built image:
 
 ```sh
-docker build -t cs:latest .
+docker build -t certificate-transparency:latest .
 cd local
 make s3
 ```

@@ -1,9 +1,12 @@
 ### Try it out locally
 
 Run these commands from `local/` with Docker and Docker Compose installed.
-The Kafka and Firehose examples use the published container image. For the S3
-example, first build `cs:latest` from the repository root with
-`docker build -t cs:latest .`.
+The Kafka and Firehose examples use `ghcr.io/pogzyb/certificate-transparency:latest`,
+which will be published on the next GitHub release. Before then, build it locally
+from the repository root with
+`docker build -t ghcr.io/pogzyb/certificate-transparency:latest .`.
+For the S3 example, build `certificate-transparency:latest` locally with
+`docker build -t certificate-transparency:latest .`.
 
 | Command      | Description |
 | ---------------------- | ---------------------- |
