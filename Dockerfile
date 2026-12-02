@@ -1,11 +1,11 @@
 FROM golang:alpine3.19 as build
 
 WORKDIR /build
+COPY go.mod go.sum ./
+RUN go mod download
 COPY . .
 
-RUN apk update && apk add git \
-    && go mod tidy \
-    && go build -o ctlog .
+RUN go build -mod=readonly -o ctlog .
 
 FROM alpine:3.19
 
@@ -18,9 +18,9 @@ LABEL org.opencontainers.image.title="Certificate Stream"
 LABEL org.opencontainers.image.description="Certificate Transparency Log monitoring for everybody."
 LABEL org.opencontainers.image.version=$VERSION
 LABEL org.opencontainers.image.authors="pogzyb@umich.edu"
-LABEL org.opencontainers.image.url="https://github.com/pogzyb/certificate.stream"
-LABEL org.opencontainers.image.source="https://github.com/pogzyb/certificate.stream"
-LABEL org.opencontainers.image.documentation="https://github.com/pogzyb/certificate.stream"
+LABEL org.opencontainers.image.url="https://github.com/pogzyb/certificate-transparency"
+LABEL org.opencontainers.image.source="https://github.com/pogzyb/certificate-transparency"
+LABEL org.opencontainers.image.documentation="https://github.com/pogzyb/certificate-transparency"
 LABEL org.opencontainers.image.created=$CREATED
 LABEL org.opencontainers.image.revision=$REVISION
 LABEL org.opencontainers.image.licenses="MIT"

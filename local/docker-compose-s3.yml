@@ -1,8 +1,7 @@
 ---
 services:
   certificate.stream:
-    image: cs:latest
-    # image: ghcr.io/pogzyb/certificate.stream:latest
+    image: certificate-transparency:latest
     container_name: certificate.stream_s3_google
     environment:
       - AWS_ENDPOINT_URL=http://aws-s3:4566

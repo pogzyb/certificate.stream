@@ -1,7 +1,7 @@
 ---
 services:
   certificate.stream:
-    image: ghcr.io/pogzyb/certificate.stream:latest
+    image: ghcr.io/pogzyb/certificate-transparency:latest
     container_name: certificate.stream_firehose_digicert
     environment:
       - AWS_ENDPOINT_URL=http://aws-firehose:4566

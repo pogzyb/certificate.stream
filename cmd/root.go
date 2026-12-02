@@ -11,7 +11,7 @@ var rootCmd = &cobra.Command{
 	Use:   "certificate",
 	Short: "Stream certificate transparency logs.",
 	Long: `The easiest way to stream the certificate transparency logs.
-Full description: https://github.com/pogzyb/certificate.stream/
+Full description: https://github.com/pogzyb/certificate-transparency/
 Learn more about the Certificate Transparency: https://certificate.transparency.dev/`,
 	Run: func(cmd *cobra.Command, args []string) {},
 }
